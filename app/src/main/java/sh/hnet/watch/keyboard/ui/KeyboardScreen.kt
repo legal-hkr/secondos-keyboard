@@ -197,9 +197,11 @@ private fun FieldLabel(controller: WatchController) {
     val preview = controller.preview
     val hint = preview.hint
     if (controller.cycle != null || hint.isNullOrEmpty() || preview.display.isEmpty()) return
+    // A fixed size, not the font scale's: about 12 characters at every scale (addendum 2 §3.1)
+    val size = with(LocalDensity.current) { LABEL_SIZE.toSp() }
     CurvedLayout(Modifier.fillMaxSize(), anchor = 270f) {
         // Within the arc above the preview, ended with an ellipsis: the apps' hints are often longer (owner's test)
-        curvedText(text = hint, modifier = CurvedModifier.sizeIn(maxSweepDegrees = LABEL_SWEEP), color = colors.onSurfaceVariant, fontSize = 11.sp, overflow = TextOverflow.Ellipsis)
+        curvedText(text = hint, modifier = CurvedModifier.sizeIn(maxSweepDegrees = LABEL_SWEEP), color = colors.onSurfaceVariant, fontSize = size, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -505,6 +507,9 @@ private fun DrawScope.drawIcon(painter: Painter, x: Float, y: Float, size: Float
 
 /** The label's arc at the top: ±25° above the preview pill (design, 15 Dec 2026). */
 private const val LABEL_SWEEP = 50f
+
+/** The label's text: 11 dp, `arcSmall`'s size at font scale 1.0, fixed (addendum 2 §3.1). */
+private val LABEL_SIZE = 11.dp
 
 /** The current character's circle in the cycle's bean: 2 dp of the bean around it. */
 private const val CYCLE_CIRCLE = 18f
