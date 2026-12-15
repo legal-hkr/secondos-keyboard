@@ -331,6 +331,16 @@ class WatchControllerTest {
     }
 
     @Test
+    fun `a PIN field has no trackpad bean and nothing on the left bezel, other number fields do`() {
+        controller.start(NUMBER or NUMBER_PASSWORD or NUMBER_SIGNED, 0, null, restarting = false)
+        assertFalse(controller.panel.keys.any { it.role == Role.TRACKPAD || it.role == Role.SEPARATOR })
+        controller.finish()
+        controller.start(NUMBER or NUMBER_SIGNED, 0, null, restarting = false)
+        assertTrue(controller.panel.keys.any { it.role == Role.TRACKPAD })
+        assertTrue(controller.panel.keys.any { it.role == Role.SEPARATOR })
+    }
+
+    @Test
     fun `autocorrect off, a tapped word stays as typed`() {
         learning()
         controller.useOptions(Options(autocorrect = false))
@@ -357,6 +367,11 @@ class WatchControllerTest {
         /** TYPE_CLASS_TEXT, and with TYPE_TEXT_VARIATION_PASSWORD. */
         const val TEXT = 0x1
         const val PASSWORD = 0x81
+
+        /** TYPE_CLASS_NUMBER, TYPE_NUMBER_VARIATION_PASSWORD, TYPE_NUMBER_FLAG_SIGNED. */
+        const val NUMBER = 0x2
+        const val NUMBER_PASSWORD = 0x10
+        const val NUMBER_SIGNED = 0x1000
 
         /** IME_ACTION_SEND. */
         const val SEND = 4

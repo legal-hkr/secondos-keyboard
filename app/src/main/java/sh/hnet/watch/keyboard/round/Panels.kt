@@ -193,8 +193,8 @@ object RoundLayouts {
         return RoundPanel(keys)
     }
 
-    /** The number pad (SPEC §3.4): the digits in T9's places, 0 under 8, Delete; on the left bezel [left] (the decimal separator, `-` or `+`) where the field takes it; the trackpad's bean. */
-    fun number(left: String?): RoundPanel {
+    /** The number pad (SPEC §3.4): the digits in T9's places, 0 under 8, Delete; on the left bezel [left] (the decimal separator, `-` or `+`) where the field takes it; the trackpad's bean while [pad] (not in PIN fields, addendum 2 §3.4). */
+    fun number(left: String?, pad: Boolean = true): RoundPanel {
         val keys = ArrayList<RoundKey>()
         for (index in 0 until 9) {
             val digit = (index + 1).toString()
@@ -202,7 +202,7 @@ object RoundLayouts {
         }
         keys += RoundKey(KeyBox(Key(9, KeyKind.CHAR, "0"), touchOf(zeroBox()), zeroBox()), Pill(zeroBox()), Role.DIGIT, Face.Label("0"))
         keys += bean(10, KeyKind.DELETE, RIGHT_BEAN, Role.DELETE, Face.Icon, repeats = true)
-        keys += bean(11, KeyKind.EDIT, TRACKPAD_BEAN, Role.TRACKPAD, Face.Icon, text = TRACKPAD)
+        if (pad) keys += bean(11, KeyKind.EDIT, TRACKPAD_BEAN, Role.TRACKPAD, Face.Icon, text = TRACKPAD)
         if (left != null) keys += bean(12, KeyKind.CHAR, LEFT_BEAN, Role.SEPARATOR, Face.Label(left), text = left)
         return RoundPanel(keys)
     }

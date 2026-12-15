@@ -1012,7 +1012,8 @@ class WatchController(
         val upper = shift.upper
         panel = when {
             trackpad -> RoundLayouts.trackpad()
-            mode == Mode.NUMBER -> RoundLayouts.number(numberLeft())
+            // A PIN field: no trackpad bean (addendum 2 §3.4)
+            mode == Mode.NUMBER -> RoundLayouts.number(numberLeft(), pad = !field.password)
             symbols -> RoundLayouts.symbols()
             mode == Mode.T9 -> RoundLayouts.t9(T9Cycles(t9Kind(), current.polishLetters(systemLanguage)), upper, locale)
             else -> RoundLayouts.qwerty(qwertySpec, upper, locale)
@@ -1033,6 +1034,8 @@ class WatchController(
 
     /** The number pad's left bean (SPEC §3.4): the separator for decimals, `-` for signed numbers, `+` for phone numbers. */
     private fun numberLeft(): String? = when {
+        // A PIN field has nothing on the left bezel (addendum 2 §3.4)
+        field.password -> null
         field.keypad == Keypad.PHONE -> "+"
         field.decimal -> decimalSeparator
         field.signed -> "-"
