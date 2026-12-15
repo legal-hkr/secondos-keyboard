@@ -482,8 +482,8 @@ private fun DrawScope.drawIcon(painter: Painter, x: Float, y: Float, size: Float
     }
 }
 
-/** The label's arc at the top: as far as it clears the preview pill. */
-private const val LABEL_SWEEP = 40f
+/** The label's arc at the top: ±25° above the preview pill (design, 15 Dec 2026). */
+private const val LABEL_SWEEP = 50f
 
 /** Icons on keys: 20 dp (SPEC §3.5 `BezelBean`). */
 private const val ICON = 20f
