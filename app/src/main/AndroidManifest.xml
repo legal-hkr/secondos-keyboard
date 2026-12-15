@@ -4,12 +4,20 @@
 
     <!-- The keyboard of SecondOS: no INTERNET, nothing typed leaves the watch. No backup at all (allowBackup false), so the rules for Android 12+ only repeat it; fullBackupContent isn't needed. -->
     <application
+        android:name=".KeyboardApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@android:drawable/sym_def_app_icon"
         android:label="@string/ime_name"
         android:supportsRtl="true"
+        android:theme="@style/Theme.Keyboard"
         tools:ignore="DataExtractionRules">
+
+        <!-- The keyboard's options (SPEC §8): the input method's settings activity (method.xml), opened by Settings -->
+        <activity
+            android:name=".options.OptionsActivity"
+            android:exported="true"
+            android:label="@string/title_options" />
 
         <service
             android:name=".ime.WatchKeyboardService"

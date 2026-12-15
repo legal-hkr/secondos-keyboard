@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The watch's only keyboard (SPEC §1): each language with a dictionary a subtype, named as the phone keyboard names it; the ids as the phone keyboard's (assets/layouts/languages.json), never changed. isDefault: Android picks it when no keyboard is chosen (LatinIME is gone from SecondOS). No settings activity until the options screen (stage 2). -->
+<!-- The watch's only keyboard (SPEC §1): each language with a dictionary a subtype, named as the phone keyboard names it; the ids as the phone keyboard's (assets/layouts/languages.json), never changed. isDefault: Android picks it when no keyboard is chosen (LatinIME is gone from SecondOS). settingsActivity: the options, opened by Settings for any keyboard the standard way (owner's D8). -->
 <input-method xmlns:android="http://schemas.android.com/apk/res/android"
     android:isDefault="true"
+    android:settingsActivity="sh.hnet.watch.keyboard.options.OptionsActivity"
     android:supportsSwitchingToNextInputMethod="false">
     <subtype
         android:label="@string/subtype_pl"

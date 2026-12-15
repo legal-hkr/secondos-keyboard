@@ -4,6 +4,7 @@ import java.util.Locale
 import sh.hnet.keyboard.glide.GlideKeys
 import sh.hnet.keyboard.glide.GlidePoint
 import sh.hnet.keyboard.layout.KeyBox
+import sh.hnet.keyboard.learn.UserWords
 import sh.hnet.keyboard.suggest.Source
 import sh.hnet.keyboard.suggest.SuggestOptions
 import sh.hnet.keyboard.suggest.Suggester
@@ -16,19 +17,28 @@ interface Words {
     /** The gesture lexicon is built: gestures can start. */
     val glideReady: Boolean
 
-    fun correct(typed: String, previous: List<String>, context: String?): Correction
+    /** The dictionary's language (the learned words are kept by it). */
+    val language: String
 
-    /** The words a gesture through [points] (dp on the circle) may mean, the likeliest first. */
-    fun glide(points: List<Pair<Float, Float>>, previous: List<String>, context: String?): List<String>
+    /** [personal]: the learned words are offered and never corrected away (not in passwords or no-learning fields, SPEC §7). */
+    fun correct(typed: String, previous: List<String>, context: String?, personal: Boolean): Correction
+
+    /** The words a gesture through [points] (dp on the circle) may mean, the likeliest first; [personal] as for [correct]. */
+    fun glide(points: List<Pair<Float, Float>>, previous: List<String>, context: String?, personal: Boolean): List<String>
+
+    /** [word] is the dictionary's (learned words aside): such a word is never learned (the phone keyboard's rule). */
+    fun isDictionaryWord(word: String): Boolean
 }
 
 /**
- * [Words] over the phone keyboard's [Suggester] (SPEC §7): its dictionary of the system's language, gestures over the watch's QWERTY ([letters], dp). Nothing is learned in stage 1 (owner's D6).
+ * [Words] over the phone keyboard's [Suggester] (SPEC §7): its dictionary of the system's language and the learned words ([userWords], owner's D6), gestures over the watch's QWERTY ([letters], dp).
  */
-class SuggesterWords(source: Source, locale: Locale, letters: List<KeyBox>) : Words {
+class SuggesterWords(source: Source, locale: Locale, letters: List<KeyBox>, userWords: UserWords?) : Words {
     private val units = GlideKeys.units(letters) ?: (1f to 1f)
     private val keys = GlideKeys.of(letters, units.first, units.second)
-    private val suggester = Suggester(listOf(source), locale, glideKeys = keys, glideWords = GLIDE_LEXICON)
+    private val suggester = Suggester(listOf(source), locale, userWords = userWords, glideKeys = keys, glideWords = GLIDE_LEXICON)
+
+    override val language: String = source.language
 
     @Volatile
     override var glideReady = false
@@ -46,22 +56,24 @@ class SuggesterWords(source: Source, locale: Locale, letters: List<KeyBox>) : Wo
         suggester.releaseGlides()
     }
 
-    override fun correct(typed: String, previous: List<String>, context: String?): Correction {
-        val suggestions = suggester.suggest(typed, previous, OPTIONS, context)
+    override fun correct(typed: String, previous: List<String>, context: String?, personal: Boolean): Correction {
+        val suggestions = suggester.suggest(typed, previous, options(personal), context)
         val others = listOfNotNull(suggestions.left?.word, suggestions.middle?.word, suggestions.right?.word)
         return Correction(suggestions.correction, others)
     }
 
-    override fun glide(points: List<Pair<Float, Float>>, previous: List<String>, context: String?): List<String> {
+    override fun glide(points: List<Pair<Float, Float>>, previous: List<String>, context: String?, personal: Boolean): List<String> {
         if (!glideReady) return emptyList()
         val glide = points.map { (x, y) -> GlidePoint(x / units.first, y / units.second) }
-        return suggester.glide(glide, context, OPTIONS, previous, limit = GLIDE_WORDS, keys = keys)
+        return suggester.glide(glide, context, options(personal), previous, limit = GLIDE_WORDS, keys = keys)
     }
 
-    companion object {
-        /** No learned words (D6); autocorrect on (D5). */
-        private val OPTIONS = SuggestOptions(autocorrect = true, learned = false)
+    override fun isDictionaryWord(word: String): Boolean = suggester.isWord(word, learned = false)
 
+    /** Autocorrect on (D5); the learned words where they're [personal]. */
+    private fun options(personal: Boolean) = SuggestOptions(autocorrect = true, learned = personal)
+
+    companion object {
         /** The gesture's word and three more for the candidates' panel (SPEC §3.2: 2 × 2). */
         const val GLIDE_WORDS = 5
 

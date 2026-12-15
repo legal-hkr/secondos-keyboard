@@ -25,7 +25,6 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.keyboard.dictionary.BundledDictionaries
@@ -33,9 +32,10 @@ import sh.hnet.keyboard.ime.Editor
 import sh.hnet.keyboard.layout.LayoutStore
 import sh.hnet.keyboard.suggest.Proximity
 import sh.hnet.keyboard.suggest.Source
+import sh.hnet.watch.keyboard.KeyboardApplication
 import sh.hnet.watch.keyboard.round.Role
 import sh.hnet.watch.keyboard.round.RoundLayouts
-import sh.hnet.watch.keyboard.settings.KeyboardOptions
+import sh.hnet.watch.keyboard.settings.Options
 import sh.hnet.watch.keyboard.ui.KeyboardScreen
 import sh.hnet.watch.keyboard.ui.PreviewMemo
 import sh.hnet.watch.keyboard.ui.KeyboardTheme
@@ -50,7 +50,10 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
     override val savedStateRegistry: SavedStateRegistry get() = savedState.savedStateRegistry
 
     private lateinit var controller: WatchController
-    private lateinit var options: KeyboardOptions
+    private val app get() = application as KeyboardApplication
+
+    /** The options as last read (SPEC §8): gesture typing decides whether the lexicon is built. */
+    private var options = Options()
     private var inputView: View? = null
     private var words: SuggesterWords? = null
     private var preparing = false
@@ -64,7 +67,7 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
 
     private val host = object : ControllerHost {
         override fun keyTap() {
-            // Android's own key vibration (the system's touch feedback setting decides); "Key vibration" is on by default (SPEC §8)
+            // Android's own key vibration (the system's touch feedback setting decides too); the controller asks only with "Key vibration" on (SPEC §8)
             inputView?.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         }
 
@@ -75,7 +78,7 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
         override fun hide() = requestHideSelf(0)
 
         override fun saveTextLayout(layout: TextLayout) {
-            lifecycleScope.launch { options.setTextLayout(layout) }
+            lifecycleScope.launch { app.options.setTextLayout(layout) }
         }
 
         // Android's "Show passwords" (SPEC §4.5): deprecated in later Android versions, which keep it per user elsewhere; on Android 11 (the watch) this is the only way to read it
@@ -104,7 +107,6 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
         super.onCreate()
         savedState.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
-        options = KeyboardOptions(this)
         val language = SuggesterWords.language(Locale.getDefault())
         val locale = if (language == "pl") Locale.forLanguageTag("pl") else Locale.US
         val store = LayoutStore { name -> assets.open("layouts/$name").bufferedReader().use { it.readText() } }
@@ -115,20 +117,27 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
             host = host,
             locale = locale,
             qwertySpec = layout,
-            textLayout = TextLayout.QWERTY,
-            polish = language == "pl",
+            options = options,
+            systemLanguage = language,
             decimalSeparator = DecimalFormatSymbols.getInstance(Locale.getDefault()).decimalSeparator.toString(),
         )
         lifecycleScope.launch {
-            controller.useTextLayout(options.textLayout.first())
+            app.options.options.collect { read ->
+                options = read
+                controller.useOptions(read)
+                // Gesture typing turned on or off: the lexicon built or given back (review: it was built before the options were read)
+                prepareGlides()
+            }
         }
+        // The learned words (owner's D6): learned and offered once read; a file that can't be read is never written over
+        readLearned()
         // The engine: the dictionary of the system's language, mapped from the APK, then the gesture lexicon (SPEC §7, D3)
         val dictionaryFile = entry.dictionary
         lifecycleScope.launch {
             val built = withContext(Dispatchers.Default) {
                 val dictionary = dictionaryFile?.let { BundledDictionaries(assets).open(it) } ?: return@withContext null
                 val letters = RoundLayouts.qwerty(layout, false, locale).keys.filter { it.role == Role.LETTER }.map { it.box }
-                SuggesterWords(Source(language, dictionary, Proximity.of(layout)), locale, letters)
+                SuggesterWords(Source(language, dictionary, Proximity.of(layout)), locale, letters, app.userWords)
             } ?: return@launch
             words = built
             controller.words = built
@@ -136,16 +145,32 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
         }
     }
 
-    /** The gesture lexicon built in the background (SPEC §7); gestures start once it is ready. */
+    /** The gesture lexicon built in the background (SPEC §7) where gesture typing is on; gestures start once it is ready. */
     private fun prepareGlides() {
         val words = words ?: return
+        if (!options.gestures) {
+            // Gesture typing off: the lexicon's memory is given back
+            if (words.glideReady) {
+                words.release()
+                controller.wordsChanged()
+            }
+            return
+        }
         if (words.glideReady || preparing) return
         preparing = true
         lifecycleScope.launch {
             withContext(Dispatchers.Default) { words.prepare() }
             preparing = false
+            // Turned off while it was being built
+            if (!options.gestures) words.release()
             controller.wordsChanged()
         }
+    }
+
+    /** The learned words (owner's D6): learned and offered once read; a file that couldn't be read is tried again at the next field (the phone keyboard's way) and never written over. */
+    private fun readLearned() {
+        if (controller.learned != null) return
+        app.readLearned { read -> if (read) controller.learned = app.userWords }
     }
 
     override fun onCreateInputView(): View {
@@ -180,12 +205,14 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
         super.onStartInputView(info, restarting)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         session.intValue++
+        readLearned()
         controller.start(info.inputType, info.imeOptions, info.hintText?.toString(), restarting)
         prepareGlides()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
         controller.finish()
+        app.saveLearned()
         memo.clear()
         handler.removeCallbacks(tick)
         super.onFinishInputView(finishingInput)
@@ -226,6 +253,7 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
     }
 
     override fun onDestroy() {
+        app.saveLearned()
         handler.removeCallbacks(tick)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()

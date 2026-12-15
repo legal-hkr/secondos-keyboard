@@ -62,6 +62,7 @@ tasks.configureEach {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
     implementation(libs.lifecycle.runtime.compose)
 
     implementation(platform(libs.compose.bom))
@@ -70,6 +71,9 @@ dependencies {
     debugImplementation(libs.compose.ui.tooling)
     implementation(libs.wear.compose.material3)
     implementation(libs.wear.compose.foundation)
+    implementation(libs.wear.compose.navigation3)
+    implementation(libs.navigation3.runtime)
+    implementation(libs.navigation3.ui)
 
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.datastore.preferences)

@@ -7,10 +7,12 @@ import androidx.compose.runtime.setValue
 import java.util.Locale
 import kotlin.math.floor
 import kotlin.math.hypot
+import sh.hnet.keyboard.dictionary.BinaryDictionary
 import sh.hnet.keyboard.ime.TextTarget
 import sh.hnet.keyboard.input.Action
 import sh.hnet.keyboard.input.Field
 import sh.hnet.keyboard.input.Keypad
+import sh.hnet.keyboard.input.Privacy
 import sh.hnet.keyboard.input.Shift
 import sh.hnet.keyboard.input.ShiftMode
 import sh.hnet.keyboard.input.TextRules
@@ -24,10 +26,12 @@ import sh.hnet.keyboard.layout.KeyBox
 import sh.hnet.keyboard.layout.KeyKind
 import sh.hnet.keyboard.layout.LayoutSpec
 import sh.hnet.keyboard.layout.PopupLayout
+import sh.hnet.keyboard.learn.UserWords
 import sh.hnet.watch.keyboard.round.RoundKey
 import sh.hnet.watch.keyboard.round.RoundLayouts
 import sh.hnet.watch.keyboard.round.RoundPanel
 import sh.hnet.watch.keyboard.round.Role
+import sh.hnet.watch.keyboard.settings.Options
 import sh.hnet.watch.keyboard.t9.T9Cycles
 import sh.hnet.watch.keyboard.t9.T9Kind
 import sh.hnet.watch.keyboard.t9.T9Machine
@@ -65,8 +69,8 @@ interface ControllerHost {
 /** The hold panel (SPEC §3.5): a held key's characters or a word's candidates, in the letters' place. */
 data class Hold(val cells: List<String>, val boxes: List<Box>, val words: Boolean, val selected: Int?, val finger: Long?, val originX: Float, val originY: Float, val free: Boolean)
 
-/** A word underlined in the preview until the next key (SPEC §3.2; owner's D5): a gesture's or a correction's, with its candidates. */
-data class Marked(val start: Int, val end: Int, val candidates: List<String>, val gesture: Boolean)
+/** A word underlined in the preview until the next key (SPEC §3.2; owner's D5): a gesture's or a correction's, with its candidates; [typed] the word a correction replaced. */
+data class Marked(val start: Int, val end: Int, val candidates: List<String>, val gesture: Boolean, val typed: String? = null)
 
 /** A correction space or punctuation made (D5): Delete right after brings the typed word back. */
 data class Undo(val original: String, val corrected: String, val separator: String)
@@ -89,15 +93,30 @@ class WatchController(
     private val host: ControllerHost,
     val locale: Locale,
     private val qwertySpec: LayoutSpec,
-    var textLayout: TextLayout,
-    /** "Polskie litery" in T9 (SPEC §8: on when the system's language is Polish). */
-    private val polish: Boolean,
+    /** The options until the keyboard's own are read (SPEC §8). */
+    options: Options,
+    /** The system's language ("pl", "en"): "Polskie litery" in T9 follow it unless chosen (SPEC §8). */
+    private val systemLanguage: String,
     /** The locale's decimal separator (SPEC §3.4). */
     private val decimalSeparator: String,
     /** Uptime in milliseconds, the touch events' clock. */
     private val clock: () -> Long = { android.os.SystemClock.uptimeMillis() },
+    /** The time of day in milliseconds, when a learned word was last used. */
+    private val wallClock: () -> Long = System::currentTimeMillis,
 ) {
     var words: Words? = null
+
+    /** The learned words, once read (owner's D6); null: nothing is learned or offered. */
+    var learned: UserWords? = null
+
+    /** The options of the open field, and those for the next one: a change shows at the next opening (SPEC §8). */
+    private var current = options
+    private var next = options
+    private var optionsRead = false
+
+    /** The layout for text (SPEC §8, the switch on the symbols page). */
+    var textLayout: TextLayout = options.textLayout
+        private set
 
     var field: Field by mutableStateOf(Field.DEFAULT)
         private set
@@ -141,6 +160,15 @@ class WatchController(
     private var spaceOwed = false
     private var marked: Marked? = null
     private var undo: Undo? = null
+
+    /** A word kept as typed: its use counts once the next word shows it stayed (the phone keyboard's rule, SPEC §7). */
+    private var pendingUse: String? = null
+
+    /** Words put back after their correction or picked as typed in this field: not corrected again in it (the phone keyboard's rule). */
+    private val rejected = HashSet<String>()
+
+    /** Where the word being typed in T9 began: only a word the keyboard typed from its start is learned (review: not the app's text or a word's part). */
+    private var t9WordStart: Int? = null
 
     /** The last confirmed password character shows until then (SPEC §4.5). */
     private var revealAt = -1
@@ -186,6 +214,10 @@ class WatchController(
             passwordQwerty = false
             symbols = false
         }
+        useCurrent(next)
+        rejected.clear()
+        pendingUse = null
+        t9WordStart = null
         passwordShown = field.visiblePassword
         shift.reset()
         t9.drop()
@@ -206,13 +238,24 @@ class WatchController(
         refresh()
     }
 
-    /** The layout for text read from the options (they answer after the first field may have started). */
-    fun useTextLayout(layout: TextLayout) {
-        textLayout = layout
+    /**
+     * The options as stored (SPEC §8): for the next field. The first ones read may answer after a field opened: they apply to it at once (nothing was chosen in it by others yet).
+     */
+    fun useOptions(options: Options) {
+        next = options
+        if (optionsRead) return
+        optionsRead = true
         if (active) {
+            useCurrent(options)
             rebuild()
+            updateCaps()
             refresh()
         }
+    }
+
+    private fun useCurrent(options: Options) {
+        current = options
+        textLayout = options.textLayout
     }
 
     /** The field closed: a pending T9 character is typed (it was typed, SPEC §11), every gesture dropped, nothing of a password kept (SPEC §2.6). */
@@ -222,6 +265,8 @@ class WatchController(
         cycle = null
         if (word.isNotEmpty()) target.finishComposing()
         word = ""
+        pendingUse = null
+        t9WordStart = null
         active = false
         trackpad = false
         closeHold()
@@ -263,6 +308,7 @@ class WatchController(
             if (word.isNotEmpty()) word = ""
             clearMarks()
             spaceOwed = false
+            t9WordStart = null
             t9.confirm()?.let { typeConfirmed(it, time) }
             updateCaps()
         }
@@ -376,7 +422,7 @@ class WatchController(
                 is TouchEffect.Pressed -> {
                     pressed = pressed + effect.box.key.id
                     if (finger != null) fingers[effect.box.key.id] = finger
-                    host.keyTap()
+                    keyTap()
                 }
                 is TouchEffect.Released -> pressed = pressed - effect.box.key.id
                 is TouchEffect.Type -> panel.key(effect.box.key.id)?.let { typed(it, effect.text, effect.box) }
@@ -523,7 +569,12 @@ class WatchController(
             target.keyChars(" ")
             return
         }
-        if (word.isNotEmpty()) endWord(" ", correct = true) else commit(" ")
+        if (word.isNotEmpty()) {
+            endWord(" ", correct = true)
+        } else {
+            t9WordEnds()
+            commit(" ")
+        }
         updateCaps()
         refresh()
     }
@@ -537,7 +588,11 @@ class WatchController(
             return
         }
         val typed = word
-        val correction = if (correct && corrects) words?.correct(typed, previousWords(), contextWord()) else null
+        val before = beforeWord()
+        // The word before this one stayed: its use counts (the phone keyboard's rule)
+        confirmUse(before)
+        // Autocorrect off (the option): a tapped word stays as typed, gestures unchanged
+        val correction = if (correct && corrects && current.autocorrect && typed.lowercase(locale) !in rejected) words?.correct(typed, previousWords(), contextWord(), personal) else null
         word = ""
         val corrected = correction?.word?.takeIf { it != typed }
         if (corrected != null) {
@@ -545,11 +600,14 @@ class WatchController(
             val start = text.cursor - corrected.length
             separator?.let(::commit)
             val candidates = (listOf(typed) + correction.alternatives).filter { it != corrected }.distinct().take(WORD_CELLS)
-            marked = Marked(start, start + corrected.length, candidates, gesture = false)
+            marked = Marked(start, start + corrected.length, candidates, gesture = false, typed = typed)
             undo = Undo(typed, corrected, separator.orEmpty())
+            used(corrected)
         } else {
             finishComposing()
             separator?.let(::commit)
+            // Kept as typed: a use once the next word shows it stayed
+            pendingUse = learnable(typed, before)
         }
     }
 
@@ -568,13 +626,16 @@ class WatchController(
         when {
             // Right after a correction: the typed word back (D5)
             undo != null && revertable(undo) -> {
-                // The phone keyboard's revert: the word and its separator as typed
+                // The phone keyboard's revert: the word and its separator as typed, learned at once and not corrected again in this field
                 val replaced = undo.corrected + undo.separator
+                val before = textBefore(CONTEXT)?.removeSuffix(replaced)
                 target.batch {
                     deleteBefore(replaced.length)
                     commit(undo.original + undo.separator)
                 }
                 clearMarks()
+                rejected += undo.original.lowercase(locale)
+                learnNow(undo.original, before)
             }
             // Right after a gesture: its whole word (SPEC §3.2)
             marked != null && marked.gesture && text.cursor == marked.end -> {
@@ -615,7 +676,7 @@ class WatchController(
 
     private fun glided(points: List<Pair<Float, Float>>) {
         val words = words ?: return
-        val found = words.glide(points, previousWords(), contextWord())
+        val found = words.glide(points, previousWords(), contextWord(), personal)
         if (found.isEmpty()) return
         clearMarks()
         endWord(null, correct = false)
@@ -628,7 +689,11 @@ class WatchController(
         val before = if (text.known) text.before(1) else target.before(1)?.toString().orEmpty()
         val gap = spaceOwed || (before.isNotEmpty() && !before.last().isWhitespace() && before.last() !in OPENERS)
         commit(if (gap) " $chosen" else chosen)
+        // A new word: the one before it stayed, with the space just put after it (review)
+        confirmUse(textBefore(CONTEXT)?.dropLast(chosen.length).orEmpty())
         marked = Marked(text.cursor - chosen.length, text.cursor, found.drop(1).take(WORD_CELLS), gesture = true)
+        // A gesture gives the dictionary's or the learned words: a learned one's use counts once it stayed
+        pendingUse = first.takeIf { isLearned(it) }
         // Not in addresses (the phone keyboard's rule): the space after a word would break one
         spaceOwed = corrects
         typedOne()
@@ -659,7 +724,10 @@ class WatchController(
             field.raw -> target.keyChars(value)
             // A word typed on QWERTY ends here, with this character after it (owner's test: ")" from the symbols took "HKr"'s place)
             word.isNotEmpty() -> endWord(value, correct = corrects && value.length == 1 && value[0] in SENTENCE_PUNCTUATION)
-            else -> commit(value)
+            else -> {
+                if (TextRules.isWordChar(value.first())) t9WordBegins() else t9WordEnds()
+                commit(value)
+            }
         }
         reveal(time)
         if (value.any { it.isLetter() }) typedOne()
@@ -701,7 +769,7 @@ class WatchController(
             return
         }
         this.hold = hold.copy(finger = id, selected = cell, free = true, originX = x, originY = y)
-        host.keyTap()
+        keyTap()
     }
 
     private fun holdMove(id: Long, x: Float, y: Float) {
@@ -760,8 +828,16 @@ class WatchController(
             // The cursor where it was, after the separator (review: it stayed after the word)
             if (cursor >= marked.end) select(cursor + shift)
         }
-        this.marked = Marked(marked.start, marked.end + shift, (marked.candidates - choice + old).distinct().take(WORD_CELLS), marked.gesture)
+        this.marked = Marked(marked.start, marked.end + shift, (marked.candidates - choice + old).distinct().take(WORD_CELLS), marked.gesture, marked.typed)
         undo = null
+        if (choice == marked.typed) {
+            // The word as typed picked back (D5): learned at once, not corrected again in this field (the phone keyboard's rule)
+            rejected += choice.lowercase(locale)
+            learnNow(choice, text.text.substring(0, marked.start.coerceAtMost(text.text.length)).takeLast(CONTEXT))
+        } else {
+            used(choice)
+        }
+        if (pendingUse.equals(old, ignoreCase = true)) pendingUse = null
         refresh()
     }
 
@@ -798,7 +874,7 @@ class WatchController(
     private fun padDown(id: Long, x: Float, y: Float) {
         if (RoundLayouts.TRACKPAD_BEAN.hits(x, y, RoundPanel.BEAN_MARGIN)) {
             padBean = id
-            host.keyTap()
+            keyTap()
             return
         }
         padFinger = id
@@ -890,6 +966,9 @@ class WatchController(
         t9.confirm()?.let { typeConfirmed(it, now()) }
         cycle = null
         endWord(null, correct = false)
+        t9WordEnds()
+        // The message sent, the field done: its last word stays, a use at once (the phone keyboard's rule for Enter; review)
+        confirmUse(textBefore(CONTEXT).orEmpty(), ended = true)
         clearMarks()
         closeHold()
         if (field.action == Action.ENTER) host.hide() else target.action(field.editorAction)
@@ -913,6 +992,8 @@ class WatchController(
             passwordQwerty = !passwordQwerty
         } else {
             textLayout = if (textLayout == TextLayout.QWERTY) TextLayout.T9 else TextLayout.QWERTY
+            // The next field opens with it, before the store answers
+            next = next.copy(textLayout = textLayout)
             host.saveTextLayout(textLayout)
         }
         endWord(null, correct = false)
@@ -934,10 +1015,10 @@ class WatchController(
             trackpad -> RoundLayouts.trackpad()
             mode == Mode.NUMBER -> RoundLayouts.number(numberLeft())
             symbols -> RoundLayouts.symbols()
-            mode == Mode.T9 -> RoundLayouts.t9(T9Cycles(t9Kind(), polish), upper, locale)
+            mode == Mode.T9 -> RoundLayouts.t9(T9Cycles(t9Kind(), current.polishLetters(systemLanguage)), upper, locale)
             else -> RoundLayouts.qwerty(qwertySpec, upper, locale)
         }
-        machine.config = config(glide = mode == Mode.QWERTY && !symbols && field.composes && words?.glideReady == true)
+        machine.config = config(glide = current.gestures && mode == Mode.QWERTY && !symbols && field.composes && words?.glideReady == true)
         shiftMode = shift.mode
         builtUpper = upper
     }
@@ -968,9 +1049,87 @@ class WatchController(
     private fun updateCaps() {
         if (field.password || field.email || field.url || mode == Mode.NUMBER) return
         val before = if (text.known) text.before(BEFORE) else target.before(BEFORE)?.toString()
-        shift.automatic(TextRules.capitalize(before, field, true))
+        shift.automatic(TextRules.capitalize(before, field, current.capitals))
         updateShift()
     }
+
+    /** A key went down: its vibration, where "Key vibration" is on (SPEC §8). */
+    private fun keyTap() {
+        if (current.keyVibration) host.keyTap()
+    }
+
+    // ------------------------------------------------------------------ learning (owner's D6, SPEC §7: the phone keyboard's rules)
+
+    /** The learned words are used and learned here: a text field that composes, not a password, an address or a field that asks for no learning. */
+    private val personal: Boolean
+        get() = learned != null && words != null && active && this.field.composes && this.field.privacy == Privacy.NONE && !this.field.url && !this.field.email
+
+    private fun isLearned(word: String): Boolean {
+        val language = words?.language ?: return false
+        return personal && learned?.isLearned(word, language) == true
+    }
+
+    /** [word] as the learned words keep it, where it can be learned: not the dictionary's, a capital only where it is the word's own (not the sentence's start; [before] is the text before it); null otherwise. */
+    private fun learnable(word: String, before: String?): String? {
+        val words = words ?: return null
+        if (!personal || word.none(Char::isLetter) || word.codePointCount(0, word.length) > BinaryDictionary.MAX_WORD_LENGTH) return null
+        if (words.isDictionaryWord(word)) return null
+        val sentenceStart = TextRules.capitalize(before, field.copy(capWords = false, capCharacters = false), true)
+        val capitalOnly = word.first().isUpperCase() && word.drop(1).none { it.isUpperCase() }
+        return if (sentenceStart && capitalOnly) word.lowercase(locale) else word
+    }
+
+    /** [word] learned at once: put back after its correction, or picked as typed (D5). */
+    private fun learnNow(word: String, before: String?) {
+        val language = words?.language ?: return
+        learnable(word, before)?.let { learned?.learn(it, language, wallClock()) }
+    }
+
+    /** A learned word put in by a correction or picked from the candidates: a use, so it stays and rises. */
+    private fun used(word: String) {
+        val language = words?.language ?: return
+        if (isLearned(word)) learned?.use(word, language, wallClock())
+    }
+
+    /** A new word starts after [before]: the word kept as typed before it counts as used when it is still there, followed by a space or punctuation; [ended]: the text ends here (an action), the word may end it. */
+    private fun confirmUse(before: String, ended: Boolean = false) {
+        val pending = pendingUse ?: return
+        pendingUse = null
+        val language = words?.language ?: return
+        if (!personal) return
+        val after = if (ended) "[^\\p{L}\\p{N}]*$" else "[^\\p{L}\\p{N}]+$"
+        val kept = Regex("(^|[^\\p{L}\\p{N}'’])" + Regex.escape(pending) + after, RegexOption.IGNORE_CASE).containsMatchIn(before)
+        if (kept) learned?.use(pending, language, wallClock())
+    }
+
+    /** A word character typed in T9: a word begins where nothing of a word is before it. */
+    private fun t9WordBegins() {
+        if (mode != Mode.T9 || !text.known) {
+            t9WordStart = null
+            return
+        }
+        val before = text.before(1)
+        if (before.isEmpty() || !TextRules.isWordChar(before.last())) t9WordStart = text.cursor
+    }
+
+    /**
+     * In T9 a word ends with the space or punctuation typed after it, or the action (owner's D12): kept as typed, it is learned as QWERTY's are. Only a word the keyboard typed whole from its start ([t9WordStart]), with no word going on after the cursor.
+     */
+    private fun t9WordEnds() {
+        val start = t9WordStart
+        t9WordStart = null
+        if (start == null || mode != Mode.T9 || t9Kind() != T9Kind.TEXT || !personal || !text.known) return
+        val before = text.before(CONTEXT)
+        val typed = TextRules.lastWord(before)
+        if (typed.isEmpty() || text.cursor - typed.length != start) return
+        if (text.text.getOrNull(text.cursor)?.let(TextRules::isWordChar) == true) return
+        val textBefore = before.dropLast(typed.length)
+        confirmUse(textBefore)
+        pendingUse = learnable(typed, textBefore)
+    }
+
+    /** The text before the cursor: the keyboard's copy, else the app's. */
+    private fun textBefore(length: Int): String? = if (text.known) text.before(length) else target.before(length)?.toString()
 
     private fun clearMarks() {
         marked = null
@@ -990,6 +1149,8 @@ class WatchController(
     }
 
     private fun select(position: Int) {
+        // The cursor moved: a T9 word goes on from elsewhere, not learned
+        t9WordStart = null
         text.select(position, position, -1, -1)
         target.select(position, position)
         expect()

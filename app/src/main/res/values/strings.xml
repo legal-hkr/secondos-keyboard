@@ -4,4 +4,29 @@
     <!-- Android's list of keyboards: each language in its own language, as on the phone keyboard -->
     <string name="subtype_pl" translatable="false">Polski</string>
     <string name="subtype_en" translatable="false">English (US)</string>
+
+    <!-- The options (SPEC §8, §12) -->
+    <string name="title_options">Keyboard</string>
+    <string name="label_text_layout">Layout for text</string>
+    <string name="label_layout_qwerty" translatable="false">QWERTY</string>
+    <string name="label_layout_t9" translatable="false">T9</string>
+    <string name="label_layout_qwerty_desc">With gestures</string>
+    <string name="label_layout_t9_desc">Repeated taps</string>
+    <string name="label_gesture_typing">Gesture typing</string>
+    <string name="label_autocorrect">Autocorrect</string>
+    <string name="label_key_vibration">Key vibration</string>
+    <string name="label_capitals">Capitals</string>
+    <string name="label_capitals_desc">At the start of a sentence</string>
+    <string name="label_polish_letters">Polish letters</string>
+    <string name="label_polish_letters_desc">In T9</string>
+
+    <!-- The learned words (owner's D9) -->
+    <string name="label_learned_words">Learned words</string>
+    <plurals name="label_learned_words_count">
+        <item quantity="one">%d word</item>
+        <item quantity="other">%d words</item>
+    </plurals>
+    <string name="title_remove_word">Remove “%s”?</string>
+    <string name="button_remove_all">Remove all</string>
+    <string name="title_remove_all">Remove all learned words?</string>
 </resources>

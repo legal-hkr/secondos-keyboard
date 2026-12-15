@@ -5,14 +5,17 @@ import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sh.hnet.keyboard.ime.Around
 import sh.hnet.keyboard.ime.TextTarget
 import sh.hnet.keyboard.input.ShiftMode
 import sh.hnet.keyboard.layout.LayoutParser
+import sh.hnet.keyboard.learn.UserWords
 import sh.hnet.watch.keyboard.round.Bean
 import sh.hnet.watch.keyboard.round.Role
+import sh.hnet.watch.keyboard.settings.Options
 
 /** The watch keyboard's rules against a field of its own (the review's scenarios, 15 Dec 2026). */
 class WatchControllerTest {
@@ -39,8 +42,11 @@ class WatchControllerTest {
 
     private var time = 1_000L
     private val field = FakeField()
+    private var taps = 0
     private val host = object : ControllerHost {
-        override fun keyTap() = Unit
+        override fun keyTap() {
+            taps++
+        }
         override fun cursorStep() = Unit
         override fun hide() = Unit
         override fun saveTextLayout(layout: TextLayout) = Unit
@@ -53,8 +59,8 @@ class WatchControllerTest {
         host = host,
         locale = Locale.forLanguageTag("pl"),
         qwertySpec = LayoutParser.parse(File("src/main/assets/layouts/qwerty_pl.json").readText()),
-        textLayout = TextLayout.QWERTY,
-        polish = true,
+        options = Options(),
+        systemLanguage = "pl",
         decimalSeparator = ",",
         clock = { time },
     )
@@ -119,8 +125,10 @@ class WatchControllerTest {
     fun `Delete right after a correction brings the word and its space back (review 6)`() {
         controller.words = object : Words {
             override val glideReady = false
-            override fun correct(typed: String, previous: List<String>, context: String?) = Correction(if (typed == "teh") "the" else null, listOf("ten"))
-            override fun glide(points: List<Pair<Float, Float>>, previous: List<String>, context: String?) = emptyList<String>()
+            override val language = "pl"
+            override fun correct(typed: String, previous: List<String>, context: String?, personal: Boolean) = Correction(if (typed == "teh") "the" else null, listOf("ten"))
+            override fun glide(points: List<Pair<Float, Float>>, previous: List<String>, context: String?, personal: Boolean) = emptyList<String>()
+            override fun isDictionaryWord(word: String) = word in listOf("the", "ten")
         }
         controller.start(TEXT, 0, null, restarting = false)
         "teh".forEach { tapKey(it.toString()) }
@@ -148,9 +156,194 @@ class WatchControllerTest {
         assertEquals("a", field.state.text)
     }
 
+    /** "teh" corrected to "the"; the dictionary's words. */
+    private val dictionary = object : Words {
+        override val glideReady = false
+        override val language = "pl"
+        override fun correct(typed: String, previous: List<String>, context: String?, personal: Boolean) = Correction(if (typed == "teh") "the" else null, listOf("ten"))
+        override fun glide(points: List<Pair<Float, Float>>, previous: List<String>, context: String?, personal: Boolean) = emptyList<String>()
+        override fun isDictionaryWord(word: String) = word.lowercase() in listOf("the", "ten", "ok")
+    }
+
+    private val learned = UserWords()
+
+    private fun learning() {
+        controller.words = dictionary
+        controller.learned = learned
+    }
+
+    private fun typeWord(word: String) {
+        word.forEach { tapKey(it.lowercaseChar().toString()) }
+        tapRole(Role.SPACE)
+    }
+
+    @Test
+    fun `a word kept as typed is learned on its second kept use, without the sentence's capital`() {
+        learning()
+        controller.start(TEXT or CAP_SENTENCES, 0, null, restarting = false)
+        typeWord("hnet")
+        typeWord("hnet")
+        assertFalse("one kept use so far", learned.isLearned("hnet", "pl"))
+        typeWord("ok")
+        assertEquals("Hnet hnet ok ", field.state.text)
+        assertTrue(learned.isLearned("hnet", "pl"))
+        assertEquals("hnet", learned.learned("pl").single().word)
+    }
+
+    @Test
+    fun `a corrected word is not learned`() {
+        learning()
+        controller.start(TEXT, 0, null, restarting = false)
+        repeat(3) { typeWord("teh") }
+        assertFalse(learned.isLearned("teh", "pl"))
+    }
+
+    @Test
+    fun `Delete after a correction learns the word at once and leaves it uncorrected in the field`() {
+        learning()
+        controller.start(TEXT, 0, null, restarting = false)
+        typeWord("ok")
+        typeWord("teh")
+        tapRole(Role.DELETE)
+        assertTrue(learned.isLearned("teh", "pl"))
+        typeWord("teh")
+        assertEquals("ok teh teh ", field.state.text)
+    }
+
+    @Test
+    fun `nothing is learned in a field that asks for no learning`() {
+        learning()
+        controller.start(TEXT, NO_LEARNING, null, restarting = false)
+        repeat(3) { typeWord("hnet") }
+        assertFalse(learned.isLearned("hnet", "pl"))
+        assertTrue(learned.all().isEmpty())
+    }
+
+    @Test
+    fun `a word typed in T9 is learned as QWERTY's are (D12)`() {
+        learning()
+        controller.useOptions(Options(textLayout = TextLayout.T9))
+        controller.start(TEXT, 0, null, restarting = false)
+        assertEquals(Mode.T9, controller.mode)
+        repeat(3) {
+            // h n e t: 44 66 33 8, then 0 for the space
+            listOf("4", "4", "6", "6", "3", "3", "8").forEach(::tapKey)
+            tapRole(Role.ZERO)
+            time += 1000
+            controller.tick(time)
+        }
+        assertEquals("hnet hnet hnet ", field.state.text)
+        assertTrue(learned.isLearned("hnet", "pl"))
+    }
+
+    @Test
+    fun `T9 learns no word it didn't type from its start (review)`() {
+        learning()
+        controller.useOptions(Options(textLayout = TextLayout.T9))
+        // The cursor inside the app's word: "Spotk|anie"; a space, then "ok" (the next word would count "Spotk" as kept)
+        field.state.replace("Spotkanie", 5, 5)
+        controller.start(TEXT, 0, null, restarting = false)
+        tapRole(Role.ZERO)
+        time += 1000
+        controller.tick(time)
+        listOf("6", "6", "6", "5", "5").forEach(::tapKey)
+        tapRole(Role.ZERO)
+        time += 1000
+        controller.tick(time)
+        assertEquals("Spotk ok anie", field.state.text)
+        assertTrue(learned.all().isEmpty())
+    }
+
+    @Test
+    fun `the last word before Send counts at once (review)`() {
+        learning()
+        repeat(2) {
+            field.state.replace("", 0, 0)
+            controller.start(TEXT, SEND, null, restarting = false)
+            "hnet".forEach { tapKey(it.toString()) }
+            controller.action()
+            controller.finish()
+        }
+        assertTrue(learned.isLearned("hnet", "pl"))
+    }
+
+    @Test
+    fun `the typed word picked from the candidates is learned at once (D5)`() {
+        learning()
+        controller.start(TEXT, 0, null, restarting = false)
+        typeWord("teh")
+        assertEquals("the ", field.state.text)
+        controller.tapMarked()
+        val hold = controller.hold!!
+        val cell = hold.boxes[hold.cells.indexOf("teh")]
+        tapAt(cell.centerX, cell.centerY)
+        assertEquals("teh ", field.state.text)
+        assertTrue(learned.isLearned("teh", "pl"))
+    }
+
+    @Test
+    fun `capitals off, no capital at the start of a sentence`() {
+        controller.useOptions(Options(capitals = false))
+        controller.start(TEXT or CAP_SENTENCES, 0, null, restarting = false)
+        assertEquals(ShiftMode.OFF, controller.shiftMode)
+    }
+
+    @Test
+    fun `an option changed while a field is open applies at the next opening`() {
+        controller.useOptions(Options())
+        controller.start(TEXT or CAP_SENTENCES, 0, null, restarting = false)
+        assertEquals(ShiftMode.ONCE, controller.shiftMode)
+        controller.useOptions(Options(capitals = false))
+        tapKey("a")
+        tapRole(Role.DELETE)
+        assertEquals("still on in this field", ShiftMode.ONCE, controller.shiftMode)
+        controller.finish()
+        controller.start(TEXT or CAP_SENTENCES, 0, null, restarting = false)
+        assertEquals(ShiftMode.OFF, controller.shiftMode)
+    }
+
+    @Test
+    fun `Polish letters off, T9's cycles without them`() {
+        controller.useOptions(Options(textLayout = TextLayout.T9, polishLetters = false))
+        controller.start(TEXT, 0, null, restarting = false)
+        assertEquals(listOf("a", "b", "c", "2"), key("2").cells)
+    }
+
+    @Test
+    fun `autocorrect off, a tapped word stays as typed`() {
+        learning()
+        controller.useOptions(Options(autocorrect = false))
+        controller.start(TEXT, 0, null, restarting = false)
+        typeWord("teh")
+        assertEquals("teh ", field.state.text)
+        assertNull("nothing underlined", controller.preview.underline)
+    }
+
+    @Test
+    fun `key vibration off, no taps asked of the service`() {
+        controller.useOptions(Options(keyVibration = false))
+        controller.start(TEXT, 0, null, restarting = false)
+        tapKey("a")
+        assertEquals(0, taps)
+        controller.finish()
+        controller.useOptions(Options(keyVibration = true))
+        controller.start(TEXT, 0, null, restarting = false)
+        tapKey("a")
+        assertEquals(1, taps)
+    }
+
     private companion object {
         /** TYPE_CLASS_TEXT, and with TYPE_TEXT_VARIATION_PASSWORD. */
         const val TEXT = 0x1
         const val PASSWORD = 0x81
+
+        /** IME_ACTION_SEND. */
+        const val SEND = 4
+
+        /** TYPE_TEXT_FLAG_CAP_SENTENCES. */
+        const val CAP_SENTENCES = 0x4000
+
+        /** IME_FLAG_NO_PERSONALIZED_LEARNING. */
+        const val NO_LEARNING = 0x1000000
     }
 }
