@@ -310,6 +310,27 @@ class WatchControllerTest {
     }
 
     @Test
+    fun `holding T9's 0 opens its panel, not the trackpad`() {
+        controller.useOptions(Options(textLayout = TextLayout.T9))
+        controller.start(TEXT, 0, null, restarting = false)
+        val zero = controller.panel.keys.first { it.role == Role.ZERO }.box.visual
+        val id = ++finger
+        controller.down(id, zero.centerX, zero.centerY, time)
+        time += 450
+        controller.tick(time)
+        controller.up(id, time)
+        assertFalse(controller.trackpad)
+        val hold = controller.hold
+        assertEquals(listOf(" ", "0"), hold?.cells)
+        val cell = hold!!.boxes[hold.cells.indexOf("0")]
+        tapAt(cell.centerX, cell.centerY)
+        tapRole(Role.ZERO)
+        time += 1000
+        controller.tick(time)
+        assertEquals("0 ", field.state.text)
+    }
+
+    @Test
     fun `autocorrect off, a tapped word stays as typed`() {
         learning()
         controller.useOptions(Options(autocorrect = false))

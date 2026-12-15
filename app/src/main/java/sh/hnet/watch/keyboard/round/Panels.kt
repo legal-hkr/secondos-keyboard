@@ -161,9 +161,11 @@ object RoundLayouts {
             val letters = Casing.apply(cycles.label(digit), upper, locale)
             keys += grid(index, digit, KeyKind.CHAR, Role.T9, Face.Stacked(digit, letters), cycle)
         }
+        // 0 as the other T9 keys (owner, 15 Dec 2026, over addendum 1 §5.1's holding 0): its cycle by taps, holding opens its panel; the trackpad has its bean beside it
         val zeroCells = cycles.forKey("0")
+        val zeroPopup = if (zeroCells.size > 1) Popup(listOf(zeroCells.map { PopupCell(it) })) else Popup(emptyList())
         keys += RoundKey(
-            KeyBox(Key(9, KeyKind.SPACE, "0"), touchOf(zeroBox()), zeroBox()),
+            KeyBox(Key(9, KeyKind.CHAR, "0", popup = zeroPopup), touchOf(zeroBox()), zeroBox()),
             Pill(zeroBox()),
             Role.ZERO,
             if (cycles.zeroSpace) Face.Stacked("0", "") else Face.Label("0"),

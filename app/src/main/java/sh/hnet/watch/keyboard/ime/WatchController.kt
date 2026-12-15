@@ -444,7 +444,7 @@ class WatchController(
                 TouchEffect.TrackpadStarted -> {
                     val held = finger ?: fingers.entries.firstOrNull { panel.key(it.key)?.role in PAD_KEYS }?.value
                     enterTrackpad()
-                    // The finger that held space or 0 moves the cursor at once (addendum 1 §3.2); the touch machine keeps it to its lift
+                    // The finger that held space moves the cursor at once (addendum 1 §3.2); the touch machine keeps it to its lift
                     padFinger = held
                     padFromMachine = true
                 }
@@ -476,7 +476,7 @@ class WatchController(
                 val cased = if (box.key.cased) Casing.apply(text, shift.upper, locale) else text
                 typeLetter(cased)
             }
-            Role.T9, Role.SYMBOL_GROUP -> t9Tap(key, now())
+            Role.T9, Role.SYMBOL_GROUP, Role.ZERO -> t9Tap(key, now())
             else -> typeOther(text)
         }
     }
@@ -484,7 +484,6 @@ class WatchController(
     private fun tapped(key: RoundKey) {
         when (key.role) {
             Role.SPACE -> space()
-            Role.ZERO -> t9Tap(key, now())
             Role.DELETE -> delete(false)
             Role.SYMBOLS -> showSymbols(true)
             Role.LETTERS -> showSymbols(false)
@@ -1265,6 +1264,7 @@ class WatchController(
         const val MASK = '•'
         const val SENTENCE_PUNCTUATION = ".,?!;:"
         const val OPENERS = "([{„\"'“‚«"
-        val PAD_KEYS = setOf(Role.SPACE, Role.ZERO)
+        /** Holding space enters the trackpad in QWERTY (addendum 1 §3.2); not T9's 0, whose trackpad has its bean (owner). */
+        val PAD_KEYS = setOf(Role.SPACE)
     }
 }
