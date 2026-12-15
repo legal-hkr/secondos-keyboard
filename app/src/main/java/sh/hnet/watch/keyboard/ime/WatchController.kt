@@ -139,7 +139,7 @@ class WatchController(
     var preview: Preview by mutableStateOf(Preview("", 0, null, null, password = false, shown = false))
         private set
 
-    /** The pending T9 character's whole cycle, for the arc at the top (SPEC §3.5 `CycleArc`): the cycle and where in it. */
+    /** The pending T9 character's whole cycle, for its bean at the top (owner, in place of SPEC §3.5 `CycleArc`): the cycle and where in it. */
     var cycle: Pair<List<String>, Int>? by mutableStateOf(null)
         private set
     var passwordShown: Boolean by mutableStateOf(false)

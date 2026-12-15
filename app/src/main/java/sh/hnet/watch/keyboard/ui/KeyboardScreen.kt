@@ -45,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.CurvedLayout
 import androidx.wear.compose.foundation.CurvedModifier
-import androidx.wear.compose.foundation.padding
 import androidx.wear.compose.foundation.sizeIn
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.curvedText
@@ -184,36 +183,23 @@ fun KeyboardScreen(controller: WatchController, memo: PreviewMemo, session: Int,
                 val style = Styles(density.fontScale, density.density, unit)
                 drawKeys(controller, colors, icons, style, measurer)
                 drawPreview(controller, colors, icons, style, previewMeasurer, memo)
+                drawCycle(controller, colors, icons, style, measurer)
             }
             FieldLabel(controller)
         }
     }
 }
 
-/** The curved label at the top (SPEC §3.1): the field's hint once it has text; while a T9 key cycles, its cycle with the current character in `primary` (`CycleArc`, SPEC §3.5). */
+/** The curved label at the top (SPEC §3.1): the field's hint once it has text; none while a T9 key cycles (its bean takes the top, `drawCycle`). */
 @Composable
 private fun FieldLabel(controller: WatchController) {
     val colors = MaterialTheme.colorScheme
-    val cycle = controller.cycle
     val preview = controller.preview
     val hint = preview.hint
-    if (cycle == null && (hint.isNullOrEmpty() || preview.display.isEmpty())) return
+    if (controller.cycle != null || hint.isNullOrEmpty() || preview.display.isEmpty()) return
     CurvedLayout(Modifier.fillMaxSize(), anchor = 270f) {
-        if (cycle != null) {
-            val (characters, index) = cycle
-            characters.forEachIndexed { i, character ->
-                curvedText(
-                    text = if (character == " ") "␣" else character,
-                    modifier = CurvedModifier.padding(angular = 1.dp),
-                    color = if (i == index) colors.primary else colors.onSurfaceVariant,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        } else if (hint != null) {
-            // Within the arc above the preview, ended with an ellipsis: the apps' hints are often longer (owner's test)
-            curvedText(text = hint, modifier = CurvedModifier.sizeIn(maxSweepDegrees = LABEL_SWEEP), color = colors.onSurfaceVariant, fontSize = 11.sp, overflow = TextOverflow.Ellipsis)
-        }
+        // Within the arc above the preview, ended with an ellipsis: the apps' hints are often longer (owner's test)
+        curvedText(text = hint, modifier = CurvedModifier.sizeIn(maxSweepDegrees = LABEL_SWEEP), color = colors.onSurfaceVariant, fontSize = 11.sp, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -302,21 +288,8 @@ private fun DrawScope.drawKeys(controller: WatchController, colors: androidx.wea
                 drawFace(key, box.centerX * unit, box.centerY * unit, content, colors.onSurfaceVariant, icons, controller, style, measurer)
             }
             is Bean -> {
-                val r = shape.radius * unit
                 val (x, y) = Bean.point(shape.radius, shape.middle)
-                if (shape.arcEnd - shape.arcStart < 0.5f) {
-                    drawCircle(container, shape.thickness / 2 * unit, Offset(x * unit, y * unit))
-                } else {
-                    drawArc(
-                        container,
-                        startAngle = shape.arcStart,
-                        sweepAngle = shape.arcEnd - shape.arcStart,
-                        useCenter = false,
-                        topLeft = Offset(center.x - r, center.y - r),
-                        size = Size(2 * r, 2 * r),
-                        style = Stroke(shape.thickness * unit, cap = StrokeCap.Round),
-                    )
-                }
+                drawBean(shape, container, unit)
                 if (key.face is Face.Label) {
                     // A label turns along the arc (SPEC §2.1), an icon stays upright
                     rotate(shape.middle - 90f, Offset(x * unit, y * unit)) {
@@ -471,6 +444,54 @@ private fun DrawScope.drawPreview(
     }
 }
 
+/** A bean (SPEC §3.5 `BezelBean`): its arc with round caps within its angles; one shorter than its caps is a circle. */
+private fun DrawScope.drawBean(shape: Bean, color: Color, unit: Float) {
+    if (shape.arcEnd - shape.arcStart < 0.5f) {
+        val (x, y) = Bean.point(shape.radius, shape.middle)
+        drawCircle(color, shape.thickness / 2 * unit, Offset(x * unit, y * unit))
+        return
+    }
+    val r = shape.radius * unit
+    drawArc(
+        color,
+        startAngle = shape.arcStart,
+        sweepAngle = shape.arcEnd - shape.arcStart,
+        useCenter = false,
+        topLeft = Offset(center.x - r, center.y - r),
+        size = Size(2 * r, 2 * r),
+        style = Stroke(shape.thickness * unit, cap = StrokeCap.Round),
+    )
+}
+
+/**
+ * The pending T9 character's cycle (owner, 15 Dec 2026, in place of SPEC §3.5's `CycleArc`): a bean along the top bezel, over the preview, with the characters along it, the current one on a `primary` circle (the round keys' shape: in the monochrome palette `primary` alone didn't stand out from the others). The field's label gives way meanwhile.
+ */
+private fun DrawScope.drawCycle(controller: WatchController, colors: androidx.wear.compose.material3.ColorScheme, icons: Icons, style: Styles, measurer: androidx.compose.ui.text.TextMeasurer) {
+    val (characters, index) = controller.cycle ?: return
+    val unit = style.unit
+    val bean = RoundLayouts.cycleBean(characters.size)
+    drawBean(bean, colors.surfaceContainer, unit)
+    val step = if (characters.size > 1) (bean.arcEnd - bean.arcStart) / (characters.size - 1) else 0f
+    val textStyle = TextStyle(fontSize = style.fixed(13f), fontWeight = FontWeight.SemiBold)
+    characters.forEachIndexed { i, character ->
+        val angle = bean.arcStart + i * step
+        val (x, y) = Bean.point(bean.radius, angle)
+        val at = Offset(x * unit, y * unit)
+        val current = i == index
+        if (current) drawCircle(colors.primary, CYCLE_CIRCLE / 2 * unit, at)
+        val color = if (current) colors.onPrimary else colors.onSurface
+        if (character == " ") {
+            // The space as on its key (0's cycle)
+            drawIcon(icons.spaceSmall, at.x, at.y, 14f * unit, color)
+        } else {
+            // Along the arc, as the beans' labels
+            rotate(angle + 90f, at) {
+                drawCentered(measurer, character, textStyle.copy(color = color), at.x, at.y, CYCLE_CIRCLE * unit)
+            }
+        }
+    }
+}
+
 private fun DrawScope.drawCentered(measurer: androidx.compose.ui.text.TextMeasurer, text: String, style: TextStyle, x: Float, y: Float, maxWidth: Float) {
     val layout = measurer.measure(text, style, maxLines = 1, overflow = TextOverflow.Ellipsis, constraints = Constraints(maxWidth = maxWidth.toInt().coerceAtLeast(1)))
     drawText(layout, topLeft = Offset(x - layout.size.width / 2f, y - layout.size.height / 2f))
@@ -484,6 +505,9 @@ private fun DrawScope.drawIcon(painter: Painter, x: Float, y: Float, size: Float
 
 /** The label's arc at the top: ±25° above the preview pill (design, 15 Dec 2026). */
 private const val LABEL_SWEEP = 50f
+
+/** The current character's circle in the cycle's bean: 2 dp of the bean around it. */
+private const val CYCLE_CIRCLE = 18f
 
 /** Icons on keys: 20 dp (SPEC §3.5 `BezelBean`). */
 private const val ICON = 20f

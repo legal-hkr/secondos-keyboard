@@ -1,6 +1,7 @@
 package sh.hnet.watch.keyboard.round
 
 import java.util.Locale
+import kotlin.math.PI
 import sh.hnet.keyboard.layout.Box
 import sh.hnet.keyboard.layout.Casing
 import sh.hnet.keyboard.layout.Key
@@ -59,7 +60,9 @@ object RoundLayouts {
     private const val LETTER_GAP = 1.8f
     private const val WIDE_W = 24f
     private val ROWS_Y = floatArrayOf(54f, 87f, 120f)
-    private val BOTTOM = Bean(88f, 22f, 0f, 0f)
+    private const val BEAN_RADIUS = 88f
+    private const val BEAN_THICKNESS = 22f
+    private val BOTTOM = Bean(BEAN_RADIUS, BEAN_THICKNESS, 0f, 0f)
 
     // T9, the symbols page and the number pad (SPEC §3.3, §3.4)
     private const val T9_W = 44f
@@ -73,6 +76,21 @@ object RoundLayouts {
 
     /** The trackpad's bean (addendum 1 §3.3), lower right, mirroring `?123`. */
     val TRACKPAD_BEAN = Bean(88f, 22f, 44f, 68f)
+
+    /** The space for one character of a T9 cycle along its bean (owner, 15 Dec 2026), from centre to centre: the current one's 18 dp circle reaches 1 dp into its neighbours' cells, clear of their characters. */
+    const val CYCLE_CELL = 16f
+
+    /** The cycle's bean against the top edge (owner's test: with the other beans' radius it left a gap and covered more of the preview): 2 dp from the edge, as Wear's `TimeText`. */
+    private const val CYCLE_RADIUS = CENTER - 2f - BEAN_THICKNESS / 2
+
+    /**
+     * The bean of a T9 key's cycle of [count] characters (owner, 15 Dec 2026, in place of SPEC §3.5's `CycleArc`): along the top edge, as thick as the other beans, centred above the preview, a [CYCLE_CELL] for each character between its caps' centres. It may cover the preview's top while the cycle lasts (owner).
+     */
+    fun cycleBean(count: Int): Bean {
+        val length = (count - 1).coerceAtLeast(0) * CYCLE_CELL + BEAN_THICKNESS
+        val half = (length / 2 / CYCLE_RADIUS * 180f / PI).toFloat()
+        return Bean(CYCLE_RADIUS, BEAN_THICKNESS, -90f - half, -90f + half)
+    }
 
     /** The trackpad's surface (addendum 1 §3.5). */
     val TRACKPAD_AREA = Box(30f, 54f, 178f, 156f)
