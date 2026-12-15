@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ime_name">Keyboard</string>
+    <!-- Android's list of keyboards: each language in its own language, as on the phone keyboard -->
+    <string name="subtype_pl" translatable="false">Polski</string>
+    <string name="subtype_en" translatable="false">English (US)</string>
+</resources>
