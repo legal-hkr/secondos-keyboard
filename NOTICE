@@ -1,0 +1,18 @@
+The dictionaries of SecondOS Keyboard (app/src/main/assets/dictionaries) are those of the phone's Keyboard. How they are
+built, and from what: https://git.hnet.sh/hkr/keyboard, dictionaries/README.md. They come from the works below.
+
+Under the Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0):
+
+The word lists of the dictionaries (Polish; English, US): from the Android Open Source Project's LatinIME, Copyright
+The Android Open Source Project
+
+The word pairs of the Polish dictionary: from the KWJP100 n-gram frequency lists of Korpus Współczesnego Języka
+Polskiego (https://github.com/ipipan/kwjp100-varia), Copyright Instytut Podstaw Informatyki Polskiej Akademii Nauk,
+under the Creative Commons Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0/).
+Changed: filtered to the dictionary's words, forms split by the corpus joined, converted to the dictionary's
+frequency scale.
+
+The word pairs of the English (US) dictionary: from the Google Books Ngram Viewer Exports, version 3 (20200217), by
+Google (https://storage.googleapis.com/books/ngrams/books/datasetsv3.html), under the Creative Commons Attribution 3.0
+Unported License (https://creativecommons.org/licenses/by/3.0/). Changed: the counts from 1990 on summed, filtered to
+the dictionary's words, contractions joined, converted to the dictionary's frequency scale.
