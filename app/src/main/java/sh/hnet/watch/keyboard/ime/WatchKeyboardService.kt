@@ -1,6 +1,7 @@
 package sh.hnet.watch.keyboard.ime
 
 import android.content.ComponentCallbacks2
+import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import java.text.DecimalFormatSymbols
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import sh.hnet.keyboard.dictionary.BundledDictionaries
@@ -57,6 +59,10 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
     private var inputView: View? = null
     private var words: SuggesterWords? = null
     private var preparing = false
+
+    /** The system's language the keyboard works in (owner's D11), and what was started for it. */
+    private var systemLocale: Locale? = null
+    private var languageJob: Job? = null
 
     /** Changes with every field, so the screen starts over (its swipe, its scroll). */
     private val session = mutableIntStateOf(0)
@@ -107,6 +113,24 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
         super.onCreate()
         savedState.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        useSystemLanguage()
+    }
+
+    /** Android rebuilds the keyboard's window and starts the open field again after this: with the controller of the new language. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        if (Locale.getDefault() != systemLocale) useSystemLanguage()
+        super.onConfigurationChanged(newConfig)
+    }
+
+    /** The controller and its engine for the system's language: at the start, and anew when the language changes (review: it was read once, and the dictionary, the letters and the separator stayed in the old one). */
+    private fun useSystemLanguage() {
+        languageJob?.cancel()
+        // What was typed with the keys of the old language stays typed
+        if (::controller.isInitialized) controller.finish()
+        // One being built is given back once it is done (prepareGlides)
+        if (!preparing) words?.release()
+        words = null
+        systemLocale = Locale.getDefault()
         val language = SuggesterWords.language(Locale.getDefault())
         val locale = if (language == "pl") Locale.forLanguageTag("pl") else Locale.US
         val store = LayoutStore { name -> assets.open("layouts/$name").bufferedReader().use { it.readText() } }
@@ -121,19 +145,19 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
             systemLanguage = language,
             decimalSeparator = DecimalFormatSymbols.getInstance(Locale.getDefault()).decimalSeparator.toString(),
         )
-        lifecycleScope.launch {
-            app.options.options.collect { read ->
-                options = read
-                controller.useOptions(read)
-                // Gesture typing turned on or off: the lexicon built or given back (review: it was built before the options were read)
-                prepareGlides()
-            }
-        }
         // The learned words (owner's D6): learned and offered once read; a file that can't be read is never written over
         readLearned()
-        // The engine: the dictionary of the system's language, mapped from the APK, then the gesture lexicon (SPEC §7, D3)
         val dictionaryFile = entry.dictionary
-        lifecycleScope.launch {
+        languageJob = lifecycleScope.launch {
+            launch {
+                app.options.options.collect { read ->
+                    options = read
+                    controller.useOptions(read)
+                    // Gesture typing turned on or off: the lexicon built or given back (review: it was built before the options were read)
+                    prepareGlides()
+                }
+            }
+            // The engine: the dictionary of the system's language, mapped from the APK, then the gesture lexicon (SPEC §7, D3)
             val built = withContext(Dispatchers.Default) {
                 val dictionary = dictionaryFile?.let { BundledDictionaries(assets).open(it) } ?: return@withContext null
                 val letters = RoundLayouts.qwerty(layout, false, locale).keys.filter { it.role == Role.LETTER }.map { it.box }
@@ -161,6 +185,12 @@ class WatchKeyboardService : InputMethodService(), LifecycleOwner, SavedStateReg
         lifecycleScope.launch {
             withContext(Dispatchers.Default) { words.prepare() }
             preparing = false
+            // The language changed while it was being built: given back, and the new language's built
+            if (words !== this@WatchKeyboardService.words) {
+                words.release()
+                prepareGlides()
+                return@launch
+            }
             // Turned off while it was being built
             if (!options.gestures) words.release()
             controller.wordsChanged()

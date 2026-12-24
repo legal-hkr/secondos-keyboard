@@ -23,11 +23,16 @@ class WatchControllerTest {
     private class FakeField : TextTarget {
         val state = FieldText().apply { replace("", 0, 0) }
 
+        /** The field's longest length, as an app's filter holds it. */
+        var longest = Int.MAX_VALUE
+
         override fun before(length: Int): CharSequence = state.before(length)
         override fun after(length: Int): CharSequence = state.text.substring(state.cursor)
         override fun around(length: Int): Around? = null
         override fun commit(text: String) = state.commit(text)
-        override fun compose(text: String) = state.compose(text)
+        override fun compose(text: String) {
+            if (text.length <= longest) state.compose(text)
+        }
         override fun finishComposing() = state.finishComposing()
         override fun composeRegion(start: Int, end: Int) = state.composeRegion(start, end)
         override fun deleteBefore(length: Int) = state.deleteBefore(length)
@@ -103,6 +108,45 @@ class WatchControllerTest {
         tapAt(cell.centerX, cell.centerY)
         tapKey("e")
         assertEquals("może", field.state.text)
+    }
+
+    @Test
+    fun `letters stay when the app reports them late (review)`() {
+        controller.start(TEXT, 0, null, restarting = false)
+        tapKey("m")
+        // The app was busy: its report comes after the second the keyboard waits
+        time += 1500
+        controller.appChanged(1, 1, 0, 1)
+        tapKey("o")
+        assertEquals("mo", field.state.text)
+        time += 1500
+        controller.appChanged(2, 2, 1, 2)
+        tapRole(Role.SPACE)
+        assertEquals("mo ", field.state.text)
+    }
+
+    @Test
+    fun `a word half typed stays when its field starts again (review)`() {
+        controller.start(TEXT, 0, null, restarting = false)
+        tapKey("m")
+        tapKey("o")
+        controller.start(TEXT, 0, null, restarting = true)
+        tapKey("c")
+        assertEquals("moc", field.state.text)
+    }
+
+    @Test
+    fun `the preview shows what the field took, not what it refused (review)`() {
+        controller.start(TEXT, 0, null, restarting = false)
+        field.longest = 2
+        tapKey("m")
+        tapKey("o")
+        tapKey("c")
+        assertEquals("moc", controller.preview.display)
+        time += 1000
+        controller.tick(time)
+        assertEquals("mo", controller.preview.display)
+        assertEquals(2, controller.preview.cursor)
     }
 
     @Test

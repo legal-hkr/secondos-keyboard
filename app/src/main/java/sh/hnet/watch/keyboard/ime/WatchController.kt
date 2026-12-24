@@ -222,6 +222,8 @@ class WatchController(
         shift.reset()
         t9.drop()
         cycle = null
+        // The same field again with a word half typed: the word stays as it is, the next letter would take its place otherwise (review)
+        if (word.isNotEmpty()) target.finishComposing()
         word = ""
         spaceOwed = false
         marked = null
@@ -280,7 +282,7 @@ class WatchController(
     }
 
     /**
-     * The app reported its selection (`onUpdateSelection`). A report of one of the keyboard's own edits ([expected], the phone keyboard's way) changes nothing, a late one included; when the last one is in, the app's text is read again to stay true. Any other report is the app's own change: its text read again, the word being typed dropped.
+     * The app reported its selection (`onUpdateSelection`). A report of one of the keyboard's own edits ([expected], the phone keyboard's way) changes nothing, a late one included; when the last one is in, the app's text is read again to stay true. Any other report is the app's own change: its text read again, the word being typed left as it is.
      */
     fun appChanged(selectionStart: Int, selectionEnd: Int, composingStart: Int, composingEnd: Int) {
         // After the field closed the keyboard keeps nothing (a password's text, SPEC §2.6)
@@ -304,15 +306,36 @@ class WatchController(
             } else {
                 text.select(selectionStart, selectionEnd, composingStart, composingEnd)
             }
-            // The app moved the cursor or changed the text itself: the word being typed, the marks and the owed space go
-            if (word.isNotEmpty()) word = ""
-            clearMarks()
-            spaceOwed = false
-            t9WordStart = null
+            leaveWord()
             t9.confirm()?.let { typeConfirmed(it, time) }
             updateCaps()
         }
         refresh()
+    }
+
+    /** The app moved the cursor or changed the text itself: the word being typed stays as it is, the marks and the owed space go. */
+    private fun leaveWord() {
+        if (word.isNotEmpty()) {
+            word = ""
+            // In the app too: left composing there, the next letter or space would replace it (review: a report later than [EXPECTED_MS] took the letters typed before it)
+            finishComposing()
+        }
+        clearMarks()
+        spaceOwed = false
+        t9WordStart = null
+    }
+
+    /** When the app has had its time to report the keyboard's last edit; null: nothing is awaited. */
+    private fun silentAt(): Long? = expected.lastOrNull()?.let { it.second + EXPECTED_MS }
+
+    /** An app reports nothing where nothing changed: a field that refused what was typed (its longest length reached). Its text read again, so the preview shows what the field holds (review). */
+    private fun readRefused() {
+        expected.clear()
+        val fetched = host.fetchText() ?: return
+        if (fetched.text == text.text && fetched.selectionStart == text.selectionStart && fetched.selectionEnd == text.selectionEnd) return
+        text.replace(fetched.text, fetched.selectionStart, fetched.selectionEnd)
+        leaveWord()
+        updateCaps()
     }
 
     private fun copy(from: FieldText) {
@@ -335,7 +358,7 @@ class WatchController(
     fun down(id: Long, x: Float, y: Float, time: Long) {
         positions[id] = x to y
         when {
-            // While the finger that held space or 0 moves the cursor, other fingers wait (review: a second one left the machine's pointer behind)
+            // While the finger that held space moves the cursor, other fingers wait (review: a second one left the machine's pointer behind)
             trackpad && padFromMachine -> Unit
             trackpad -> padDown(id, x, y)
             hold != null -> holdDown(id, x, y)
@@ -386,7 +409,7 @@ class WatchController(
         after()
     }
 
-    /** The long presses, repeats, T9's confirmation and the password's reveal due by [time]. */
+    /** The long presses, repeats, T9's confirmation, the password's reveal and an edit the app said nothing of, due by [time]. */
     fun tick(time: Long) {
         apply(machine.tick(time), null)
         val deadline = t9.deadline()
@@ -394,6 +417,7 @@ class WatchController(
             t9.confirm()?.let { typeConfirmed(it, time) }
         }
         if (revealAt >= 0 && revealUntil <= time) revealAt = -1
+        silentAt()?.let { if (it <= time) readRefused() }
         refresh()
         after()
     }
@@ -412,7 +436,7 @@ class WatchController(
     }
 
     private fun after() {
-        val times = listOfNotNull(machine.nextDeadline(), t9.deadline(), revealUntil.takeIf { revealAt >= 0 })
+        val times = listOfNotNull(machine.nextDeadline(), t9.deadline(), revealUntil.takeIf { revealAt >= 0 }, silentAt())
         host.schedule(times.minOrNull())
     }
 
@@ -844,7 +868,7 @@ class WatchController(
 
     private var padBean: Long? = null
 
-    /** The trackpad's finger is the touch machine's (space or 0 held, addendum 1 §3.2). */
+    /** The trackpad's finger is the touch machine's (space held, addendum 1 §3.2). */
     private var padFromMachine = false
 
     private fun enterTrackpad() {

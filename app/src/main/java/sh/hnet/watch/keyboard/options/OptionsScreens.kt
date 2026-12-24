@@ -62,6 +62,11 @@ sealed interface OptionsRoute {
     data object LearnedWords : OptionsRoute
 }
 
+/** Back from a deeper screen; the first one stays, or two taps at once would leave the navigation with nothing to show, which ends the process with the keyboard in it (review). */
+private fun SnapshotStateList<OptionsRoute>.back() {
+    if (size > 1) removeAt(lastIndex)
+}
+
 /**
  * The options' navigation: Back is a swipe to the right (the watch's rule). Deeper screens are Wear's swipe-dismissable scenes; the first one closes the activity with its own swipe, revealing the app below (the window is translucent): on Android 11 Wear's scenes leave the first screen to the platform, which SecondOS doesn't run as a watch.
  */
@@ -77,7 +82,7 @@ fun OptionsNav(backStack: SnapshotStateList<OptionsRoute>, app: KeyboardApplicat
     AppScaffold {
         NavDisplay(
             backStack = backStack,
-            onBack = { backStack.removeLastOrNull() },
+            onBack = { backStack.back() },
             sceneStrategies = listOf(rememberSwipeDismissableSceneStrategy()),
             entryProvider = entryProvider {
                 entry<OptionsRoute.Main> {
@@ -103,7 +108,7 @@ fun OptionsNav(backStack: SnapshotStateList<OptionsRoute>, app: KeyboardApplicat
                     val current = options ?: return@entry
                     TextLayoutScreen(current.textLayout) { layout ->
                         scope.launch { app.options.setTextLayout(layout) }
-                        backStack.removeLastOrNull()
+                        backStack.back()
                     }
                 }
                 entry<OptionsRoute.LearnedWords> {
