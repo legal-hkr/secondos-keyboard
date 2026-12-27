@@ -1,0 +1,10 @@
+v0.1.0
+
+Pierwsza wersja:
+- QWERTY z pisaniem gestami, autokorektą i podpowiedziami
+- T9 do haseł i adresów albo do każdego tekstu
+- Klawiatura numeryczna do liczb i PIN-ów
+- Gładzik do przesuwania kursora po przytrzymaniu spacji
+- Więcej znaków, w tym polskie litery, po przytrzymaniu klawisza
+- Nauczone słowa z listą, którą można przejrzeć i wyczyścić
+- Język polski i angielski

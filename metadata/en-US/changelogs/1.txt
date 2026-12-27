@@ -1,0 +1,10 @@
+v0.1.0
+
+First version:
+- QWERTY with gesture typing, autocorrection and suggestions
+- T9 for passwords and addresses, or for all text
+- Number pad for numbers and PINs
+- Trackpad for moving the cursor: touch and hold the space bar
+- More characters, including Polish letters: touch and hold a key
+- Learned words, with a list to review and clear
+- English and Polish
